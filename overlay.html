@@ -1,0 +1,58 @@
+<!doctype html><html lang="az"><meta charset="utf-8"><title>Overlay</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:1280px;height:720px;overflow:hidden;font-family:"Avenir Next","Segoe UI",sans-serif;color:#fff;background:linear-gradient(180deg,#24104a 0%,#6d3a8e 38%,#e0668a 66%,#f6a15b 84%,#1e1432 100%)}
+.pill{position:absolute;left:150px;top:22px;width:560px;height:62px;border-radius:31px;background:#120a1fe6;border:2px solid #f6a15b;box-shadow:0 0 24px #f6a15b88;display:flex;align-items:center;justify-content:center;gap:14px;font-size:30px;font-weight:800;padding:0 28px;z-index:3}
+.pill span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.frame{position:absolute;left:50px;top:70px;width:780px;height:490px;border-radius:26px;overflow:hidden;background:#000;border:2px solid #f6a15baa;box-shadow:0 0 40px #f6a15b66}
+.art{position:absolute;left:0;top:0;width:100%;height:395px;overflow:hidden;background:#1b1633}
+.blur{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(28px) brightness(.7)}
+.cover{position:absolute;left:50%;top:50%;width:290px;height:290px;margin:-135px 0 0 -145px;border-radius:20px;object-fit:cover;box-shadow:0 0 50px #000a;background:#2a2150}
+canvas{position:absolute;left:0;bottom:0}
+video{display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.art.vid video{display:block}.art.vid .blur{display:none}
+.art.vid .cover{width:110px;height:110px;left:24px;top:auto;bottom:100px;margin:0}.cover:not([src]){visibility:hidden}
+.ctl{position:absolute;left:0;bottom:0;width:100%;height:95px;background:#000;padding:18px 26px}
+.bar{height:9px;border-radius:5px;background:#888;position:relative}
+.bar i{position:absolute;left:0;top:0;height:100%;width:0;border-radius:5px;background:#f00}
+.bar u{position:absolute;top:-6px;width:21px;height:21px;border-radius:50%;background:#f00;margin-left:-10px;left:0}
+.row{display:flex;align-items:center;gap:18px;margin-top:14px;font-size:24px}
+.req{position:absolute;left:50px;top:588px;height:56px;max-width:780px;padding:0 26px;border-radius:14px;background:#120a1fe6;border:2px solid #f6a15b;display:flex;align-items:center;font-size:24px;white-space:nowrap;overflow:hidden}
+.q{position:absolute;left:870px;top:40px;width:370px;height:640px;border-radius:22px;background:#120a1fd9;border:2px solid #f6a15b;padding:20px;overflow:hidden}
+.q h2{margin:0 0 12px;text-align:center;font-size:30px;color:#f6c38b}
+.qi{display:flex;gap:12px;align-items:center;padding:9px 0;border-top:1px solid #ffffff22}
+.qi b{width:30px;font-size:22px;color:#f6a15b}.qi div{min-width:0}
+.qi span,.qi small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qi span{font-size:20px;font-weight:700}.qi small{font-size:16px;color:#ffffffaa}
+.hint{position:absolute;left:50px;top:664px;font-size:20px;color:#ffffffcc}
+</style>
+<div class="pill"><svg width="30" height="30" viewBox="0 0 24 24" fill="#f6a15b"><path d="M9 3v11.5A3.5 3.5 0 1 0 11 17.5V7h7V3z"/></svg><span id="ti">Mahnı gözlənilir</span></div>
+<div class="frame">
+ <div class="art"><div class="blur" id="bl"></div><video id="bv" muted playsinline></video><img class="cover" id="cv"><canvas id="eq" width="780" height="90"></canvas></div>
+ <div class="ctl"><div class="bar"><i id="fill"></i><u id="dot"></u></div>
+  <div class="row"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M6 4l14 8-14 8z"/></svg>
+  <svg width="30" height="30" viewBox="0 0 24 24" fill="#fff" stroke="#fff" stroke-width="2"><path d="M3 9v6h4l5 4V5L7 9z"/><path fill="none" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>
+  <span id="tm">0:00 / 0:00</span></div></div>
+</div>
+<div class="req" id="rq">Sifariş verən: -</div>
+<div class="q"><h2>Sıra</h2><div id="ql"></div></div>
+<div class="hint" id="ht"></div>
+<script>
+const $=i=>document.getElementById(i),f=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let st={},t0=0,playing=false,cur='',curV=null;
+const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/overlay?k='+new URLSearchParams(location.search).get('k'));
+ws.onclose=()=>setTimeout(()=>location.reload(),3000);
+const bv=$('bv'),snd=o=>{if(ws.readyState===1)ws.send(JSON.stringify(o))};bv.onplaying=()=>snd({videoStatus:'oynayır'});bv.onended=()=>snd({videoEnded:true});bv.onerror=()=>snd({videoStatus:'xəta: video açılmadı',videoEnded:true});
+ws.onmessage=e=>{st=JSON.parse(e.data);if(st.video!==curV){curV=st.video;const b=$('bv');if(curV){b.muted=true;b.src='/media/'+encodeURIComponent(curV);b.play().catch(()=>{})}else{b.removeAttribute('src');b.load()}document.querySelector('.art').classList.toggle('vid',!!curV)}t0=performance.now();const n=st.now;playing=!!n&&!st.paused;
+ $('ht').textContent=st.command+' mahnı adı yazaraq sifariş ver  |  !wrongsong  .veto';
+ if(n){$('ti').textContent=n.title+' - '+n.artist;$('rq').textContent='Sifariş verən: '+n.requester;
+  if(cur!==n.cover){cur=n.cover;$('cv').src=n.cover;$('bl').style.backgroundImage='url("'+n.cover+'")'}}
+ else{$('ti').textContent='Mahnı gözlənilir';$('rq').textContent='Sifariş verən: -';cur='';$('cv').removeAttribute('src');$('bl').style.backgroundImage='none'}
+ $('ql').innerHTML=(st.queue||[]).slice(0,8).map((q,i)=>`<div class="qi"><b>${i+1}</b><div><span>${esc(q.title)}</span><small>${esc(q.artist)} · ${esc(q.requester)}</small></div></div>`).join('')||'<small style="color:#fff9">Sıra boşdur</small>'};
+const g=$('eq').getContext('2d');let ph=0;
+setInterval(()=>{const n=st.now,el=n?st.elapsed+(playing?(performance.now()-t0)/1000:0):0,p=n?Math.min(1,el/n.duration):0;
+ $('fill').style.width=p*100+'%';$('dot').style.left=p*100+'%';$('tm').textContent=n?f(el)+' / '+f(n.duration):'0:00 / 0:00';
+ g.clearRect(0,0,780,90);ph+=playing?.16:.02;
+ for(let i=0;i<52;i++){const h=((Math.sin(ph+i*.4)+1)/2*(Math.sin(ph*1.6+i*.9)*.4+.6))*70*(playing?1:.15)+4;g.fillStyle=i%2?'#f6a15b':'#c66bff';g.fillRect(i*15+3,90-h,9,h)}
+},42);
+</script></html>
