@@ -1,0 +1,67 @@
+<!doctype html><html lang="tr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#07060f"><title>LiveMusic Pro</title>
+<style>
+:root{--bg:#07060f;--p:#a855f7;--c:#22d3ee;--line:#ffffff1c;--mut:#ffffff99}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:#fff;font:16px/1.4 -apple-system,"SF Pro Text",sans-serif;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px);max-width:560px;margin-inline:auto}
+h1{font-size:26px;margin:18px 0 2px;background:linear-gradient(90deg,var(--p),var(--c));-webkit-background-clip:text;color:transparent}
+h2{font-size:16px;margin:0 0 10px;color:var(--mut);font-weight:600}
+.sec{border:1px solid var(--line);border-radius:18px;padding:14px;margin:14px 0;background:#ffffff08}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1}
+button{min-height:48px;border-radius:14px;border:1px solid var(--line);background:#ffffff10;color:#fff;font:600 16px inherit;padding:0 12px}
+button.main{background:linear-gradient(90deg,#7c3aed,#0ea5e9);border:0;box-shadow:0 0 22px #7c3aed66}button.stop{background:#be123c}
+input[type=text]{width:100%;min-height:48px;border-radius:14px;border:1px solid var(--line);background:#00000055;color:#fff;font-size:16px;padding:0 12px}
+input[type=range]{width:100%;accent-color:var(--c)}
+.pill{display:inline-flex;gap:6px;align-items:center;font-size:14px;color:var(--mut)}.dot{width:9px;height:9px;border-radius:50%;background:#64748b}.on{background:#22c55e;box-shadow:0 0 10px #22c55e}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stats div{padding:10px;border-radius:12px;background:#00000040}.stats b{display:block;font-size:22px}
+.q{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.q img{width:48px;height:48px;border-radius:10px;object-fit:cover;background:#1b1633}
+.q div{flex:1;min-width:0}.q small{color:var(--mut);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q button{min-height:40px;flex:none;width:44px;padding:0}
+#login{text-align:center;padding-top:25vh}#app{display:none}#err{color:#fb7185;min-height:20px}
+</style>
+<div id="login"><h1>LiveMusic Pro</h1><p style="color:var(--mut)">Yonetici girisi icin Google hesabinla baglan.</p><button class="main" style="width:100%" onclick="location='/auth/login'">Google ile giris yap</button></div>
+<div id="app">
+<h1>LiveMusic Pro</h1><div id="err"></div>
+<div class="sec"><div class="row"><span class="pill"><i class="dot" id="dLive"></i><span id="tLive">Yayin kapali</span></span><span class="pill"><i class="dot" id="dBot"></i><span id="tBot">Bot kapali</span></span></div>
+<div class="stats" style="margin:12px 0"><div><b id="vw">0</b>Izleyici</div><div><b id="ytc">-</b>YouTube <small id="qq" style="color:var(--mut)"></small></div></div>
+<div class="row"><button class="main" id="go" onclick="live('start')">Yayini baslat</button><button class="stop" onclick="live('stop')">Yayini durdur</button></div></div>
+<div class="sec"><h2>Simdi caliyor</h2><div class="q" style="border:0"><img id="nc"><div><b id="nt">-</b><small id="na"></small><small id="nr"></small></div></div>
+<div class="row"><button id="pp" onclick="pp()">Duraklat</button><button onclick="api('/api/player/skip')">Gec</button></div>
+<h2 style="margin-top:14px">Ses: <span id="vl"></span>%</h2><input type="range" id="vol" min="0" max="100" onchange="api('/api/player/volume',{value:this.value})"></div>
+<div class="sec"><h2>Bot</h2><div class="row"><button id="bt" onclick="bot()">Botu ac/kapat</button></div>
+<h2 style="margin-top:12px">Kvota rejimi</h2><div class="row" id="qm"><button onclick="qmode('normal')">Normal</button><button onclick="qmode('saver')">Qənaət</button><button onclick="qmode('ultra')">Ultra</button></div><small id="qh" style="color:var(--mut)"></small>
+<div class="row" style="margin-top:10px"><button id="ap" onclick="api('/api/autoplay',{on:!S.autoplay})">Avtomatik çalma</button></div>
+<div class="row" style="margin-top:10px"><input type="text" id="cmd" autocapitalize="none"><button style="flex:none;width:90px" onclick="api('/api/bot',{command:cmd.value})">Kaydet</button></div></div>
+<div class="sec"><h2>Sira (<span id="qn">0</span>)</h2><div class="row" style="margin-bottom:8px"><input type="text" id="add" placeholder="Sarki ekle"><button style="flex:none;width:80px" onclick="api('/api/queue/add',{query:add.value}).then(()=>add.value='')">Ekle</button></div>
+<div id="ql"></div><button style="width:100%;margin-top:10px" onclick="confirm('Sira temizlensin mi?')&&api('/api/queue','DELETE')">Sirayi temizle</button></div>
+<div class="sec"><h2>Yayın videosu</h2>
+<input type="file" id="vf" accept="video/*,.mp4,.mov,.webm" multiple onchange="vidUp(this)" style="width:100%;color:#fff;margin-bottom:8px">
+<small id="vu" style="color:var(--mut)">Video seç (maks. 300 MB), avtomatik siyahıya düşür. Yayında göstərmək üçün çata .video ad yaz, dayandırmaq üçün .video off</small><small id="vs" style="display:block;color:var(--mut)"></small><div id="vl" style="margin-top:8px"></div></div>
+<div class="sec"><h2>Kitabxana (<span id="lc">0</span> mahnı)</h2>
+<div id="pb" style="display:none;color:#fb7185;margin-bottom:8px">Diqqət: Railway Volume bağlı görünmür. Mahnılar və videolar hər yeniləmədə silinəcək. Servisdə Volume yaradıb Mount path: /data yazın.</div>
+<input type="file" id="lf" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" multiple onchange="libUp(this)" style="width:100%;color:#fff;margin-bottom:8px">
+<small id="lu" style="color:var(--mut)">Fayl adı: Sənətçi - Mahnı adı.mp3</small><div id="ll" style="margin-top:8px"></div></div>
+<button style="width:100%" onclick="fetch('/auth/logout',{method:'POST'}).then(()=>location.reload())">Cikis</button></div>
+<script>
+const $=i=>document.getElementById(i);let S={};
+async function api(u,b){const m=b==='DELETE'||u.includes('/queue/')&&b===undefined&&false?'DELETE':(b==='DELETE'?'DELETE':'POST');
+ try{const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:m==='POST'?JSON.stringify(b||{}):undefined});const j=await r.json();$('err').textContent=j.error||''}catch(e){$('err').textContent='Baglanti hatasi'}}
+const del=id=>fetch('/api/queue/'+id,{method:'DELETE'});
+const live=a=>api('/api/live/'+a);const pp=()=>api('/api/player/'+(S.paused?'resume':'pause'));const qmode=m=>api('/api/qmode',{mode:m});const bot=()=>api('/api/bot',{on:!S.botOn});
+function render(s){S=s;if($('ap'))$('ap').textContent='Avtomatik çalma: '+(s.autoplay?'açıq':'bağlı');if($('qm')){[...$('qm').children].forEach((b,i)=>b.style.outline=['normal','saver','ultra'][i]===s.qmode?'2px solid #22d3ee':'none');$('qh').textContent={normal:'Sürətli cavab, çox kvota',saver:'Orta cavab, az kvota',ultra:'Gec cavab, ən az kvota'}[s.qmode]||''}if($('vs'))$('vs').textContent=s.videoStatus?('Yayın ekranı: '+s.videoStatus):'';$('dLive').className='dot'+(s.live?' on':'');$('tLive').textContent=s.live?'Canli yayinda':'Yayin kapali';
+ $('dBot').className='dot'+(s.botStatus==='bagli'?' on':'');$('tBot').textContent='Bot: '+s.botStatus;$('vw').textContent=s.viewers;$('ytc').textContent=s.ytConnected?'Bagli':'Bagli degil';$('qq').textContent=s.quota!=null?'kvota '+s.quota+'/10000':'';
+ const n=s.now;$('nt').textContent=n?n.title:'Sarki yok';$('na').textContent=n?n.artist:'';$('nr').textContent=n?'Isteyen: '+n.requester:'';n?$('nc').src=n.cover:$('nc').removeAttribute('src');
+ $('pp').textContent=s.paused?'Devam et':'Duraklat';$('bt').textContent=s.botOn?'Botu kapat':'Botu ac';
+ if(document.activeElement!==$('vol')){$('vol').value=s.volume;$('vl').textContent=s.volume}if(document.activeElement!==$('cmd'))$('cmd').value=s.command;
+ $('qn').textContent=s.queue.length;$('ql').innerHTML=s.queue.map(q=>`<div class="q"><img src="${esc(q.cover)}"><div><b>${esc(q.title)}</b><small>${esc(q.artist)}</small><small>Isteyen: ${esc(q.requester)}</small></div><button onclick="del(${q.id})">&#10005;</button></div>`).join('')||'<small style="color:var(--mut)">Sira bos. Sohbete !sr yazilinca burada gorunur.</small>'}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function conn(){const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onmessage=e=>render(JSON.parse(e.data));ws.onclose=()=>setTimeout(conn,2000)}
+fetch('/api/me').then(r=>r.json()).then(j=>{if(j.admin){$('login').style.display='none';$('app').style.display='block';conn();libLoad();vidLoad()}});
+async function libLoad(){try{const r=await (await fetch('/api/lib')).json();$('lc').textContent=r.count;$('pb').style.display=r.persistent?'none':'block';$('ll').innerHTML=r.items.map(x=>`<div class="q"><div><b>${esc(x.title)}</b><small>${esc(x.artist)}</small></div><button onclick="libDel(${x.id})">&#10005;</button></div>`).join('')}catch{}}
+async function libUp(inp){const fs=[...inp.files];let ok=0;for(let i=0;i<fs.length;i++){$('lu').textContent=`Yüklənir ${i+1}/${fs.length}: ${fs[i].name}`;try{const r=await fetch('/api/lib/upload?name='+encodeURIComponent(fs[i].name),{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:fs[i]});if(r.ok)ok++;else{const j=await r.json().catch(()=>({}));$('err').textContent=j.error||'Yükləmə xətası'}}catch{$('err').textContent='Bağlantı xətası'}}$('lu').textContent=`Hazırdır: ${ok}/${fs.length}`;inp.value='';libLoad()}
+const libDel=async id=>{if(!confirm('Mahnı silinsin?'))return;await fetch('/api/lib/'+id,{method:'DELETE'});libLoad()};
+let vt;async function vidLoad(){clearTimeout(vt);try{const r=await (await fetch('/api/video')).json(),J=r.jobs||{};$('vl').innerHTML=r.items.map(n=>`<div class="q"><div><b>${esc(n)}</b><small>${esc(J[n]||'Hazırdır')}</small></div><button data-n="${esc(n)}" onclick="vidDel(this.dataset.n)">&#10005;</button></div>`).join('')||'<small style="color:var(--mut)">Video yoxdur</small>';if(Object.values(J).includes('optimallaşdırılır'))vt=setTimeout(vidLoad,4000)}catch{}}
+function up1(f){return new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/api/video/upload?name='+encodeURIComponent(f.name));x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable)$('vu').textContent=`${f.name}: ${Math.round(e.loaded/e.total*100)}%`};x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch{}res(x.status===200?'':(j.error||'Xəta '+x.status))};x.onerror=()=>res('Bağlantı xətası');x.send(f)})}
+async function vidUp(inp){const fl=[...inp.files];let ok=0;for(const f of fl){const e=await up1(f);if(e)$('err').textContent=f.name+': '+e;else ok++}$('vu').textContent=`Yükləndi: ${ok}/${fl.length}. Yayında göstərmək üçün çata .video ad yazın.`;inp.value='';vidLoad()}
+const vidDel=async n=>{if(confirm('Silinsin?')){await fetch('/api/video/'+encodeURIComponent(n),{method:'DELETE'});vidLoad()}};
+</script></html>
