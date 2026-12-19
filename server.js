@@ -116,7 +116,7 @@ app.post('/api/live/start', ...A(async () => {
   try {
     spend(200); const y = yt();
     b = (await y.liveBroadcasts.insert({ part: 'snippet,status,contentDetails', requestBody: {
-      snippet: { title: 'LiveMusic Pro 7/24 Canli Muzik', scheduledStartTime: new Date().toISOString() },
+      snippet: { title: '7/24 Canli Muzik', scheduledStartTime: new Date().toISOString() },
       status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, enableAutoStop: false, enableMonitorStream: false } } })).data;
     const s = (await y.liveStreams.insert({ part: 'snippet,cdn', requestBody: { snippet: { title: 'LiveMusic Pro' },
       cdn: { frameRate: 'variable', ingestionType: 'rtmp', resolution: 'variable' } } })).data;
