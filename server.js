@@ -119,7 +119,7 @@ app.post('/api/live/start', ...A(async () => {
       snippet: { title: '7/24 Canli Muzik', scheduledStartTime: new Date().toISOString() },
       status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, enableAutoStop: false, enableMonitorStream: false } } })).data;
     const s = (await y.liveStreams.insert({ part: 'snippet,cdn', requestBody: { snippet: { title: 'LiveMusic Pro' },
-      cdn: { frameRate: 'variable', ingestionType: 'rtmp', resolution: 'variable' } } })).data;
+      cdn: { frameRate: '30', ingestionType: 'rtmp', resolution: 'variable' } } })).data;
     await y.liveBroadcasts.bind({ id: b.id, part: 'id,contentDetails', streamId: s.id });
     const ing = s.cdn.ingestionInfo, rtmp = `${ing.ingestionAddress}/${ing.streamName}`;
     await streamer.start(rtmp, overlayUrl());
@@ -231,7 +231,7 @@ async function loop(y) {
       const boss = m.authorDetails.isChatOwner || m.authorDetails.isChatModerator;
       if (c === S.command.replace(/^[!.]/, '').toLowerCase()) {
         if (!q) { say(y, `@${who} istifadə: ${S.command} mahnı adı`); continue; }
-        if (list().filter(x => x.requester === who).length >= 2) { say(y, `@${who} sırada artıq 3 mahnın var.`); continue; }
+        if (list().filter(x => x.requester === who).length >= 1) { say(y, `@${who} sırada artıq 3 mahnın var.`); continue; }
         const key = norm(q); if (recent.has(key) && Date.now() - recent.get(key) < 10 * 60e3) { say(y, `@${who} bu mahnı artıq istənib.`); continue; }
         const t = await searchTrack(q);
         if (t === 'LINK') { say(y, `@${who} yalnız mahnı adı və ya jamendo.com/track linki qəbul olunur.`); continue; }
