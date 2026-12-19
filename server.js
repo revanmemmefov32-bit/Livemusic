@@ -231,7 +231,7 @@ async function loop(y) {
       const boss = m.authorDetails.isChatOwner || m.authorDetails.isChatModerator;
       if (c === S.command.replace(/^[!.]/, '').toLowerCase()) {
         if (!q) { say(y, `@${who} istifadə: ${S.command} mahnı adı`); continue; }
-        if (list().filter(x => x.requester === who).length >= 3) { say(y, `@${who} sırada artıq 3 mahnın var.`); continue; }
+        if (list().filter(x => x.requester === who).length >= 2) { say(y, `@${who} sırada artıq 3 mahnın var.`); continue; }
         const key = norm(q); if (recent.has(key) && Date.now() - recent.get(key) < 10 * 60e3) { say(y, `@${who} bu mahnı artıq istənib.`); continue; }
         const t = await searchTrack(q);
         if (t === 'LINK') { say(y, `@${who} yalnız mahnı adı və ya jamendo.com/track linki qəbul olunur.`); continue; }
