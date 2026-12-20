@@ -169,7 +169,7 @@ async function startLiveApi() {
       snippet: { title: 'LiveMusic Pro 7/24 Canli Muzik', scheduledStartTime: new Date().toISOString() },
       status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, enableAutoStop: false, enableMonitorStream: false, latencyPreference: 'normal' } } })).data;
     // axın (stream) bir dəfə yaradılır və təkrar istifadə olunur: hər başlatmada 50 vahid qənaət
-    let sv = kv.get('stream');
+    let sv = E.NEW_STREAM === '1' ? null : kv.get('stream'); // NEW_STREAM=1: hər yayında yeni axın (yeni RTMP açarı) yaradılır, +50 vahid
     if (sv) { spend(1); const ex = (await y.liveStreams.list({ part: 'id', id: sv.id })).data.items?.[0]; if (!ex) sv = null; }
     if (!sv) {
       spend(50);
@@ -211,6 +211,7 @@ app.post('/api/qmode', ...A(async q => { const m = q.body.mode; if (!MODES[m]) t
 app.post('/api/autoplay', ...A(async q => { S.autoplay = !!q.body.on; kv.set('autoplay', S.autoplay); if (S.live && !S.now && S.autoplay) playNext(); if (!S.autoplay && !S.quotaOut && S.now?.auto) playNext(); }));
 app.post('/api/live/stop', ...A(async () => {
   kv.set('live', null); kv.set('wantLive', false); streamer.stop(); S.live = false; S.now = null; stopBot();
+  if (RTMP_KEYS.length > 1) kv.set('keyIdx', (keyIdx() + 1) % RTMP_KEYS.length); // yayın bağlananda növbəti açara keç: növbəti başlatma yeni açarla olur
   if (S.broadcastId && !API_OFF && !RTMP_ONLY) { try { spend(50); await yt().liveBroadcasts.transition({ broadcastStatus: 'complete', id: S.broadcastId, part: 'status' }); } catch {} }
   S.broadcastId = null; S.viewers = 0;
 }));
