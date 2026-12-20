@@ -261,6 +261,17 @@ load();setInterval(load,15000);setInterval(tick,1000)})()</script>`;
 app.get(['/', '/index.html'], (q, r, next) => fs.readFile(path.resolve('public', 'index.html'), 'utf8', (e, h) => {
   if (e) return next(); const i = h.lastIndexOf('</body>'); r.type('html').send(i < 0 ? h + RST_BADGE : h.slice(0, i) + RST_BADGE + h.slice(i));
 }));
+// Overlay-ə (yayında görünən səhifə) sayğac əlavə olunur: öz WebSocket bağlantısı ilə serverdən restartIn alır
+const OV_BADGE = `<div id="rstov" style="position:fixed;right:16px;top:12px;z-index:99999;background:rgba(0,0,0,.55);color:#fff;padding:6px 12px;border-radius:12px;font:700 20px system-ui;display:none"></div>
+<script>(function(){var el=document.getElementById('rstov'),t=null,at=0;
+function conn(){var w=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/overlay'+location.search);
+w.onmessage=function(e){try{var s=JSON.parse(e.data);t=s.restartIn;at=Date.now()}catch(x){}};w.onclose=function(){setTimeout(conn,3000)}}
+function tick(){if(t==null){el.style.display='none';return}var l=Math.max(0,Math.round(t-(Date.now()-at)/1000)),h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;
+el.textContent='Yenilənməyə: '+[h,m,x].map(function(v){return String(v).padStart(2,'0')}).join(':');el.style.display='block'}
+conn();setInterval(tick,1000)})()</script>`;
+app.get('/overlay.html', (q, r, next) => fs.readFile(path.resolve('public', 'overlay.html'), 'utf8', (e, h) => {
+  if (e) return next(); const i = h.lastIndexOf('</body>'); r.type('html').send(i < 0 ? h + OV_BADGE : h.slice(0, i) + OV_BADGE + h.slice(i));
+}));
 app.use(express.static('public', { index: 'index.html' }));
 
 // ---- Sohbet botu ----
