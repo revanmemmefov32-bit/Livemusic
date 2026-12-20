@@ -134,7 +134,8 @@ server.on('upgrade', (req, sock, head) => {
   sess(req, {}, () => req.session?.admin ? go() : sock.destroy());
 });
 const restartHours = () => (E.RESTART_HOURS === undefined ? 2 : +E.RESTART_HOURS);
-const state = () => ({ ...S, queue: list(), elapsed: nowMs() / 1000,
+// Paneldə "canlı" yalnız YouTube-da yayın həqiqətən açılandan sonra göstərilir (axın göndərilir, amma YouTube hələ canlı deyilsə: ytWaiting)
+const state = () => ({ ...S, live: S.live && S.ytLive !== false, ytWaiting: S.live && S.ytLive === false, queue: list(), elapsed: nowMs() / 1000,
   restartIn: restartHours() > 0 && S.live && S.liveSince ? Math.max(0, restartHours() * 3600 - (Date.now() - S.liveSince) / 1000) : null });
 const push = () => { const m = JSON.stringify(state()); wss.clients.forEach(c => c.readyState === 1 && c.send(m)); };
 setInterval(push, 1000);
@@ -157,7 +158,7 @@ async function startLiveApi() {
     const fb = RTMP_KEYS.length ? RTMP_KEYS[keyIdx()] : (E.YT_RTMP || kv.get('lastRtmp'));
     if (!fb) throw new Error('RTMP açarı yoxdur. Railway-də YT_RTMP_KEYS (və ya YT_RTMP=rtmp://a.rtmp.youtube.com/live2/AÇAR) əlavə edin.');
     starting = true;
-    try { await streamer.start(fb, overlayUrl()); S.live = true; S.broadcastId = null; attachAt = Date.now() + 60e3; kv.set('live', { id: null, rtmp: fb }); afterStart(); }
+    try { await streamer.start(fb, overlayUrl()); S.live = true; S.ytLive = !!(API_OFF || S.quotaOut); S.broadcastId = null; attachAt = Date.now() + 60e3; kv.set('live', { id: null, rtmp: fb }); afterStart(); }
     catch (e) { streamer.stop(); throw e; } finally { starting = false; }
     return;
   }
@@ -389,7 +390,7 @@ let restarting = false;
 streamer.onExit = () => { if (!S.live || restarting) return; restarting = true; setTimeout(async () => { try { const L = kv.get('live'); if (!L) return; streamer.stop(); await streamer.start(L.rtmp, overlayUrl()); } catch (e) { console.error('restart', e.message); } finally { restarting = false; } }, 5000); };
 async function resume() {
   const L = kv.get('live'); if (!L || !kv.get('tokens')) return;
-  if (!L.id || API_OFF) { try { await streamer.start(L.rtmp, overlayUrl()); S.live = true; S.broadcastId = null; afterStart(); } catch (e) { console.error('resume', e.message); } return; }
+  if (!L.id || API_OFF) { try { await streamer.start(L.rtmp, overlayUrl()); S.live = true; S.ytLive = !!(API_OFF || S.quotaOut); S.broadcastId = null; afterStart(); } catch (e) { console.error('resume', e.message); } return; }
   try {
     const b = (await yt().liveBroadcasts.list({ part: 'status', id: L.id })).data.items?.[0];
     if (!b || b.status.lifeCycleStatus === 'complete') return kv.set('live', null);
@@ -490,7 +491,7 @@ setInterval(async () => {
           r = rd;
         }
       }
-      if (r) { S.broadcastId = r.id; S.lastAttached = r.id; kv.set('live', { ...(kv.get('live') || {}), id: r.id }); if (S.botOn) startBot(); }
+      if (r) { S.ytLive = true; S.broadcastId = r.id; S.lastAttached = r.id; kv.set('live', { ...(kv.get('live') || {}), id: r.id }); if (S.botOn) startBot(); }
     } catch (e) { console.error('attach', e.message); }
   }
   if (kv.get('wantLive') && !S.live && !starting && Date.now() >= retryAt) {
