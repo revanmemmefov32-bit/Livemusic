@@ -124,7 +124,7 @@ server.on('upgrade', (req, sock, head) => {
   if (isOverlay) { if (req.headers['x-overlay-key'] === E.SESSION_SECRET || req.url.includes('k=' + encodeURIComponent(E.SESSION_SECRET))) return go(); return sock.destroy(); }
   sess(req, {}, () => req.session?.admin ? go() : sock.destroy());
 });
-const restartHours = () => (E.RESTART_HOURS === undefined ? 2 : +E.RESTART_HOURS);
+const restartHours = () => (E.RESTART_HOURS === undefined ? 3 : +E.RESTART_HOURS);
 const state = () => ({ ...S, queue: list(), elapsed: nowMs() / 1000,
   restartIn: restartHours() > 0 && S.live && S.liveSince ? Math.max(0, restartHours() * 3600 - (Date.now() - S.liveSince) / 1000) : null });
 const push = () => { const m = JSON.stringify(state()); wss.clients.forEach(c => c.readyState === 1 && c.send(m)); };
@@ -143,7 +143,7 @@ async function startLive() {
 }
 async function startLiveApi() {
   if (S.live) throw new Error('Yayin zaten acik'); if (starting) throw new Error('Yayın artıq başlayır, gözləyin');
-  if (E.YT_RTMP || S.quotaOut || Q.used >= 9700) { // YT_RTMP varsa həmişə API-siz, birbaşa RTMP ilə yayın
+  if (S.quotaOut || Q.used >= 9700) { // kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
     const fb = E.YT_RTMP || kv.get('lastRtmp');
     if (!fb) throw new Error('YouTube kvotası bitib (quota) və ehtiyat RTMP açarı yoxdur. .env-ə YT_RTMP=rtmp://a.rtmp.youtube.com/live2/AÇAR əlavə edin.');
     starting = true;
@@ -412,7 +412,7 @@ setInterval(async () => {
     if (S.live && S.broadcastId && S.botOn) startBot();
   }
   // API-siz açılmış yayın: kvota qayıdanda YouTube-dakı aktiv yayını tapıb botu qoşur
-  // Planlı yenidən başlatma: hər 2 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
+  // Planlı yenidən başlatma: hər 3 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
   const RH = restartHours();
   if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await restartStream();
   if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
@@ -422,8 +422,19 @@ setInterval(async () => {
       const y = yt(); spend(1); let r = (await y.liveBroadcasts.list({ part: 'id,status', broadcastStatus: 'active' })).data.items?.[0];
       if (!r) { // aktiv yayın yoxdur: YouTube-da hazır gözləyən yayını avtomatik "Go live" et
         spend(1); const up = (await y.liveBroadcasts.list({ part: 'id,status', broadcastStatus: 'upcoming', maxResults: 10 })).data.items || [];
+        console.log('attach: gözləyən yayınlar:', up.map(b => b.id + ':' + b.status.lifeCycleStatus).join(', ') || 'yoxdur');
         const rd = up.find(b => ['ready', 'testing'].includes(b.status.lifeCycleStatus));
-        if (rd) { spend(50); await y.liveBroadcasts.transition({ broadcastStatus: 'live', id: rd.id, part: 'status' }); r = rd; }
+        if (rd) {
+          const tr = st => y.liveBroadcasts.transition({ broadcastStatus: st, id: rd.id, part: 'status' });
+          spend(50);
+          try { await tr('live'); }
+          catch (e1) { // bəzi yayınlar əvvəl "testing" mərhələsindən keçməlidir
+            console.log('attach: live olmadı (' + e1.message + '), testing sınanır');
+            if (rd.status.lifeCycleStatus === 'ready') { spend(50); await tr('testing'); await new Promise(z => setTimeout(z, 20000)); }
+            spend(50); await tr('live');
+          }
+          r = rd;
+        }
       }
       if (r) { S.broadcastId = r.id; kv.set('live', { ...(kv.get('live') || {}), id: r.id }); if (S.botOn) startBot(); }
     } catch (e) { console.error('attach', e.message); }
