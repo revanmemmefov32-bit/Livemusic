@@ -29,8 +29,9 @@ const Q = Object.assign({ day: ptDay(), used: 0 }, kv.get('quota'));
 if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; }
 S.quota = Q.used;
 const MODES = { normal: { active: [10000, 20000], quietV: 60000, quietN: 300000, view: 120e3 }, saver: { active: [30000, 60000], quietV: 120000, quietN: 600000, view: 180e3 }, ultra: { active: [60000, 60000], quietV: 180000, quietN: 900000, view: 300e3 } };
-S.qmode = kv.get('qmode') || 'normal'; S.autoplay = kv.get('autoplay') !== false; S.quotaOut = Q.used >= 9700;
-function spend(n) { if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; } Q.used += n; S.quota = Q.used; const was = S.quotaOut; S.quotaOut = Q.used >= 9700; kv.set('quota', Q); if (S.quotaOut && !was) onQuotaOut(); }
+const SR_CLOSE = 9000, START_API_MAX = 9850; // 1000 vahid qalanda !sr bağlanır və avtomatik musiqiyə keçilir
+S.qmode = kv.get('qmode') || 'normal'; S.autoplay = kv.get('autoplay') !== false; S.quotaOut = Q.used >= SR_CLOSE;
+function spend(n) { if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; } Q.used += n; S.quota = Q.used; const was = S.quotaOut; S.quotaOut = Q.used >= SR_CLOSE; kv.set('quota', Q); if (S.quotaOut && !was) onQuotaOut(); }
 const recent = new Map(); // spam korumasi
 
 const app = express(); app.set('trust proxy', 1); app.use(express.json());
@@ -104,7 +105,7 @@ function afterStart() {
   const cur = S.now;
   setTimeout(() => { if (S.live && cur && S.now === cur && !S.paused) { S.startedAt = Date.now(); S.pausedMs = 0; streamer.setVolume(S.volume); streamer.playTrack(cur.url); push(); } }, 8000);
 }
-function onQuotaOut() { if (S.live && !S.now) setTimeout(playNext, 0); }
+function onQuotaOut() { S.notice = { id: ++noticeId, text: 'Kvota azdır: !sr bağlandı, avtomatik musiqi rejimi' }; if (S.live && !S.now) setTimeout(playNext, 0); }
 function playNext() {
   let n = db.prepare('SELECT * FROM queue ORDER BY pos LIMIT 1').get();
   if (n) db.prepare('DELETE FROM queue WHERE id=?').run(n.id);
@@ -139,11 +140,11 @@ function markQuotaOut() { Q.used = Math.max(Q.used, 10000); S.quota = Q.used; kv
 // YouTube "quota" xətası qaytararsa (sayğac az göstərsə belə), ehtiyat RTMP açarı ilə yayın açılır
 async function startLive() {
   try { return await startLiveApi(); }
-  catch (e) { if (/quota/i.test(e.message) && !S.quotaOut && !S.live) { markQuotaOut(); return startLiveApi(); } throw e; }
+  catch (e) { if (/quota/i.test(e.message) && Q.used < START_API_MAX && !S.live) { markQuotaOut(); return startLiveApi(); } throw e; }
 }
 async function startLiveApi() {
   if (S.live) throw new Error('Yayin zaten acik'); if (starting) throw new Error('Yayın artıq başlayır, gözləyin');
-  if (S.quotaOut || Q.used >= 9700) { // kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
+  if (Q.used >= START_API_MAX) { // kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
     const fb = E.YT_RTMP || kv.get('lastRtmp');
     if (!fb) throw new Error('YouTube kvotası bitib (quota) və ehtiyat RTMP açarı yoxdur. .env-ə YT_RTMP=rtmp://a.rtmp.youtube.com/live2/AÇAR əlavə edin.');
     starting = true;
@@ -153,26 +154,32 @@ async function startLiveApi() {
   }
   starting = true; let b;
   try {
-    spend(200); const y = yt();
+    const y = yt(); spend(50);
     b = (await y.liveBroadcasts.insert({ part: 'snippet,status,contentDetails', requestBody: {
       snippet: { title: 'LiveMusic Pro 7/24 Canli Muzik', scheduledStartTime: new Date().toISOString() },
       status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, enableAutoStop: false, enableMonitorStream: false } } })).data;
-    const s = (await y.liveStreams.insert({ part: 'snippet,cdn', requestBody: { snippet: { title: 'LiveMusic Pro' },
-      cdn: { frameRate: 'variable', ingestionType: 'rtmp', resolution: 'variable' } } })).data;
-    await y.liveBroadcasts.bind({ id: b.id, part: 'id,contentDetails', streamId: s.id });
-    const ing = s.cdn.ingestionInfo, rtmp = `${ing.ingestionAddress}/${ing.streamName}`; kv.set('lastRtmp', rtmp);
-    await streamer.start(rtmp, overlayUrl());
-    let ok = false, lastErr = '';
-    for (let i = 0; i < 40 && !ok; i++) {
-      await new Promise(r => setTimeout(r, 3000)); spend(3);
-      const st = (await y.liveStreams.list({ part: 'status', id: s.id })).data.items?.[0];
-      S.streamStatus = st?.status.streamStatus;
-      if (S.streamStatus !== 'active') continue;
-      const bc = (await y.liveBroadcasts.list({ part: 'status', id: b.id })).data.items?.[0];
-      if (bc?.status.lifeCycleStatus === 'live') { ok = true; break; }
-      try { await y.liveBroadcasts.transition({ broadcastStatus: 'live', id: b.id, part: 'status' }); } catch (e) { lastErr = e.message; }
+    // axın (stream) bir dəfə yaradılır və təkrar istifadə olunur: hər başlatmada 50 vahid qənaət
+    let sv = kv.get('stream');
+    if (sv) { spend(1); const ex = (await y.liveStreams.list({ part: 'id', id: sv.id })).data.items?.[0]; if (!ex) sv = null; }
+    if (!sv) {
+      spend(50);
+      const s = (await y.liveStreams.insert({ part: 'snippet,cdn', requestBody: { snippet: { title: 'LiveMusic Pro' },
+        cdn: { frameRate: 'variable', ingestionType: 'rtmp', resolution: 'variable' } } })).data;
+      const ing = s.cdn.ingestionInfo; sv = { id: s.id, rtmp: `${ing.ingestionAddress}/${ing.streamName}` }; kv.set('stream', sv);
     }
-    if (!ok) throw new Error('YouTube yayını canlıya keçmədi: ' + (S.streamStatus !== 'active' ? 'görüntü YouTube-a çatmır (axın: ' + S.streamStatus + ')' : lastErr));
+    spend(50); await y.liveBroadcasts.bind({ id: b.id, part: 'id,contentDetails', streamId: sv.id });
+    const rtmp = sv.rtmp; kv.set('lastRtmp', rtmp);
+    await streamer.start(rtmp, overlayUrl());
+    // enableAutoStart ilə YouTube axını görən kimi özü canlıya keçirir; yalnız vəziyyəti yoxlayırıq (6 san-də 1 vahid)
+    let ok = false, lastErr = '';
+    for (let i = 0; i < 30 && !ok; i++) {
+      await new Promise(r => setTimeout(r, 6000)); spend(1);
+      const bc = (await y.liveBroadcasts.list({ part: 'status', id: b.id })).data.items?.[0];
+      S.streamStatus = bc?.status.lifeCycleStatus;
+      if (S.streamStatus === 'live') { ok = true; break; }
+      if (i >= 8 && i % 4 === 0 && ['ready', 'testing'].includes(S.streamStatus)) { try { spend(50); await y.liveBroadcasts.transition({ broadcastStatus: 'live', id: b.id, part: 'status' }); } catch (e) { lastErr = e.message; } }
+    }
+    if (!ok) throw new Error('YouTube yayını canlıya keçmədi: ' + (lastErr || 'axın YouTube-a çatmır (vəziyyət: ' + S.streamStatus + ')'));
     S.live = true; S.broadcastId = b.id; kv.set('live', { id: b.id, rtmp }); startBot(); afterStart();
   } catch (e) {
     streamer.stop(); try { if (b) await yt().liveBroadcasts.delete({ id: b.id }); } catch {}
@@ -288,7 +295,7 @@ function paceMs() {
 function startViewers(y) {
   clearInterval(viewTimer);
   viewTimer = setInterval(async () => {
-    if (!S.live || !S.broadcastId || Q.used >= 9700) return;
+    if (!S.live || !S.broadcastId || Q.used >= SR_CLOSE) return;
     try {
       spend(1);
       const v = (await y.videos.list({ part: 'liveStreamingDetails', id: S.broadcastId })).data.items[0];
@@ -309,7 +316,7 @@ async function startBot() {
 async function loop(y) {
   if (!S.live || !S.botOn) return; let wait = 8000;
   if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; S.quota = 0; S.quotaOut = false; }
-  if (Q.used >= 9700) { S.botStatus = 'kvota qoruması: sıfırlanmanı gözləyir'; botTimer = setTimeout(() => loop(y), 5 * 60e3); return; }
+  if (Q.used >= SR_CLOSE) { S.botStatus = 'kvota qoruması: !sr bağlıdır, yenilənməni gözləyir'; botTimer = setTimeout(() => loop(y), 5 * 60e3); return; }
   try {
     spend(5); const r = (await y.liveChatMessages.list({ liveChatId: S.chatId, part: 'snippet,authorDetails', pageToken })).data;
     const first = !pageToken; pageToken = r.nextPageToken; if (r.items.length) lastChatAt = Date.now(); const idle = Date.now() - lastChatAt;
