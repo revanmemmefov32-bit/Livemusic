@@ -419,9 +419,9 @@ setInterval(async () => {
   if (S.live && !S.broadcastId && !S.quotaOut && Date.now() >= attachAt) {
     attachAt = Date.now() + 90e3;
     try {
-      const y = yt(); spend(1); let r = (await y.liveBroadcasts.list({ part: 'id,status', broadcastStatus: 'active', mine: true })).data.items?.[0];
+      const y = yt(); spend(1); let r = (await y.liveBroadcasts.list({ part: 'id,status', broadcastStatus: 'active' })).data.items?.[0];
       if (!r) { // aktiv yayın yoxdur: YouTube-da hazır gözləyən yayını avtomatik "Go live" et
-        spend(1); const up = (await y.liveBroadcasts.list({ part: 'id,status', broadcastStatus: 'upcoming', mine: true, maxResults: 10 })).data.items || [];
+        spend(1); const up = (await y.liveBroadcasts.list({ part: 'id,status', broadcastStatus: 'upcoming', maxResults: 10 })).data.items || [];
         const rd = up.find(b => ['ready', 'testing'].includes(b.status.lifeCycleStatus));
         if (rd) { spend(50); await y.liveBroadcasts.transition({ broadcastStatus: 'live', id: rd.id, part: 'status' }); r = rd; }
       }
