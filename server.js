@@ -30,6 +30,9 @@ if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; }
 S.quota = Q.used;
 const MODES = { normal: { active: [10000, 20000], quietV: 60000, quietN: 300000, view: 120e3 }, saver: { active: [30000, 60000], quietV: 120000, quietN: 600000, view: 180e3 }, ultra: { active: [60000, 60000], quietV: 180000, quietN: 900000, view: 300e3 } };
 const SR_LIMIT = Math.max(1, +E.SR_LIMIT || 1); // hər izləyici eyni anda sırada ən çox neçə mahnı saxlaya bilər
+// YT_RTMP_KEYS: vergüllə ayrılmış axın açarları (və ya tam rtmp:// ünvanları). Doludursa yayın API-siz, açarlar sıra ilə dövr edir
+const RTMP_KEYS = String(E.YT_RTMP_KEYS || '').split(/[\s,;]+/).filter(Boolean).map(k => /^rtmps?:\/\//i.test(k) ? k : 'rtmp://a.rtmp.youtube.com/live2/' + k);
+const keyIdx = () => (kv.get('keyIdx') || 0) % Math.max(1, RTMP_KEYS.length);
 const SR_CLOSE = 9000, START_API_MAX = 9850; // 1000 vahid qalanda !sr bağlanır və avtomatik musiqiyə keçilir
 S.qmode = kv.get('qmode') || 'normal'; S.autoplay = kv.get('autoplay') !== false; S.quotaOut = Q.used >= SR_CLOSE;
 function spend(n) { if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; } Q.used += n; S.quota = Q.used; const was = S.quotaOut; S.quotaOut = Q.used >= SR_CLOSE; kv.set('quota', Q); if (S.quotaOut && !was) onQuotaOut(); }
@@ -126,7 +129,7 @@ server.on('upgrade', (req, sock, head) => {
   if (isOverlay) { if (req.headers['x-overlay-key'] === E.SESSION_SECRET || req.url.includes('k=' + encodeURIComponent(E.SESSION_SECRET))) return go(); return sock.destroy(); }
   sess(req, {}, () => req.session?.admin ? go() : sock.destroy());
 });
-const restartHours = () => (E.RESTART_HOURS === undefined ? 3 : +E.RESTART_HOURS);
+const restartHours = () => (E.RESTART_HOURS === undefined ? 6 : +E.RESTART_HOURS);
 const state = () => ({ ...S, queue: list(), elapsed: nowMs() / 1000,
   restartIn: restartHours() > 0 && S.live && S.liveSince ? Math.max(0, restartHours() * 3600 - (Date.now() - S.liveSince) / 1000) : null });
 const push = () => { const m = JSON.stringify(state()); wss.clients.forEach(c => c.readyState === 1 && c.send(m)); };
@@ -145,8 +148,8 @@ async function startLive() {
 }
 async function startLiveApi() {
   if (S.live) throw new Error('Yayin zaten acik'); if (starting) throw new Error('Yayın artıq başlayır, gözləyin');
-  if (Q.used >= START_API_MAX) { // kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
-    const fb = E.YT_RTMP || kv.get('lastRtmp');
+  if (RTMP_KEYS.length || Q.used >= START_API_MAX) { // açar siyahısı varsa və ya kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
+    const fb = RTMP_KEYS.length ? RTMP_KEYS[keyIdx()] : (E.YT_RTMP || kv.get('lastRtmp'));
     if (!fb) throw new Error('YouTube kvotası bitib (quota) və ehtiyat RTMP açarı yoxdur. .env-ə YT_RTMP=rtmp://a.rtmp.youtube.com/live2/AÇAR əlavə edin.');
     starting = true;
     try { await streamer.start(fb, overlayUrl()); S.live = true; S.broadcastId = null; attachAt = Date.now() + 60e3; kv.set('live', { id: null, rtmp: fb }); afterStart(); }
@@ -195,7 +198,7 @@ app.post('/api/qmode', ...A(async q => { const m = q.body.mode; if (!MODES[m]) t
 app.post('/api/autoplay', ...A(async q => { S.autoplay = !!q.body.on; kv.set('autoplay', S.autoplay); if (S.live && !S.now && S.autoplay) playNext(); if (!S.autoplay && !S.quotaOut && S.now?.auto) playNext(); }));
 app.post('/api/live/stop', ...A(async () => {
   kv.set('live', null); kv.set('wantLive', false); streamer.stop(); S.live = false; S.now = null; stopBot();
-  if (S.broadcastId) { try { await yt().liveBroadcasts.transition({ broadcastStatus: 'complete', id: S.broadcastId, part: 'status' }); } catch {} }
+  if (S.broadcastId) { try { spend(50); await yt().liveBroadcasts.transition({ broadcastStatus: 'complete', id: S.broadcastId, part: 'status' }); } catch {} }
   S.broadcastId = null; S.viewers = 0;
 }));
 app.post('/api/player/:a', ...A(async q => {
@@ -387,6 +390,12 @@ async function resume() {
   }
 }
 setTimeout(resume, 4000);
+// Başlanğıcda 1 vahidlik yoxlama: kvota əslində bitibsə (sayğac sıfırlansa belə) bunu dərhal bilirik
+setTimeout(async () => {
+  if (!kv.get('tokens')) return;
+  try { spend(1); await yt().channels.list({ part: 'id', mine: true }); }
+  catch (e) { if (/quota/i.test(e.message)) { markQuotaOut(); onQuotaOut(); } }
+}, 8000);
 
 // ---- Axın nəzarəti: YouTube axını almırsa (aktiv deyil / xəta) yayın söndürülüb yenidən yandırılır ----
 let badCount = 0, restartLog = [];
@@ -400,12 +409,15 @@ async function restartStream() {
 // Planlı dövr: cari yayın YouTube-da bitirilir və tam yeni yayın (yeni canlı) açılır
 async function cycleBroadcast() {
   if (starting || restarting) return;
-  if (Q.used > START_API_MAX - 200 || !kv.get('tokens')) return restartStream(); // kvota azdırsa yalnız axın yenilənir
+  const useKeys = RTMP_KEYS.length > 0;
+  if (!useKeys && (Q.used > START_API_MAX - 200 || !kv.get('tokens'))) return restartStream(); // kvota azdırsa yalnız axın yenilənir
   restarting = true;
   try {
-    const y = yt(); let id = S.broadcastId;
+    let id = S.broadcastId;
     S.live = false; streamer.stop(); stopBot(); S.now = null; kv.set('live', null);
-    try {
+    if (useKeys) { kv.set('keyIdx', (keyIdx() + 1) % RTMP_KEYS.length); console.log('növbəti açar:', keyIdx() + 1, '/', RTMP_KEYS.length); }
+    else try {
+      const y = yt();
       if (!id) { spend(1); id = (await y.liveBroadcasts.list({ part: 'id', broadcastStatus: 'active' })).data.items?.[0]?.id; }
       if (id) { spend(50); await y.liveBroadcasts.transition({ broadcastStatus: 'complete', id, part: 'status' }); }
     } catch (e) { console.error('cycle complete', e.message); }
@@ -439,7 +451,7 @@ setInterval(async () => {
     if (S.live && S.broadcastId && S.botOn) startBot();
   }
   // API-siz açılmış yayın: kvota qayıdanda YouTube-dakı aktiv yayını tapıb botu qoşur
-  // Planlı yenidən başlatma: hər 3 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
+  // Planlı yenidən başlatma: hər 6 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
   const RH = restartHours();
   if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await cycleBroadcast();
   if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
