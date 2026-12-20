@@ -29,6 +29,7 @@ const Q = Object.assign({ day: ptDay(), used: 0 }, kv.get('quota'));
 if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; }
 S.quota = Q.used;
 const MODES = { normal: { active: [10000, 20000], quietV: 60000, quietN: 300000, view: 120e3 }, saver: { active: [30000, 60000], quietV: 120000, quietN: 600000, view: 180e3 }, ultra: { active: [60000, 60000], quietV: 180000, quietN: 900000, view: 300e3 } };
+const SR_LIMIT = Math.max(1, +E.SR_LIMIT || 1); // hər izləyici eyni anda sırada ən çox neçə mahnı saxlaya bilər
 const SR_CLOSE = 9000, START_API_MAX = 9850; // 1000 vahid qalanda !sr bağlanır və avtomatik musiqiyə keçilir
 S.qmode = kv.get('qmode') || 'normal'; S.autoplay = kv.get('autoplay') !== false; S.quotaOut = Q.used >= SR_CLOSE;
 function spend(n) { if (Q.day !== ptDay()) { Q.day = ptDay(); Q.used = 0; } Q.used += n; S.quota = Q.used; const was = S.quotaOut; S.quotaOut = Q.used >= SR_CLOSE; kv.set('quota', Q); if (S.quotaOut && !was) onQuotaOut(); }
@@ -329,7 +330,7 @@ async function loop(y) {
       const boss = m.authorDetails.isChatOwner || m.authorDetails.isChatModerator;
       if (c === S.command.replace(/^[!.]/, '').toLowerCase()) {
         if (!q) { say(y, `@${who} istifadə: ${S.command} mahnı adı`); continue; }
-        if (list().filter(x => x.requester === who).length >= 3) { say(y, `@${who} sırada artıq 3 mahnın var.`); continue; }
+        if (list().filter(x => x.requester === who).length >= SR_LIMIT) { say(y, `@${who} sırada artıq ${SR_LIMIT} mahnın var.`); continue; }
         const key = norm(q); if (recent.has(key) && Date.now() - recent.get(key) < 10 * 60e3) { say(y, `@${who} bu mahnı artıq istənib.`); continue; }
         const t = await searchTrack(q);
         if (t === 'LINK') { say(y, `@${who} yalnız mahnı adı və ya jamendo.com/track linki qəbul olunur.`); continue; }
@@ -396,6 +397,25 @@ async function restartStream() {
   catch (e) { console.error('restartStream', e.message); }
   finally { restarting = false; }
 }
+// Planlı dövr: cari yayın YouTube-da bitirilir və tam yeni yayın (yeni canlı) açılır
+async function cycleBroadcast() {
+  if (starting || restarting) return;
+  if (Q.used > START_API_MAX - 200 || !kv.get('tokens')) return restartStream(); // kvota azdırsa yalnız axın yenilənir
+  restarting = true;
+  try {
+    const y = yt(); let id = S.broadcastId;
+    S.live = false; streamer.stop(); stopBot(); S.now = null; kv.set('live', null);
+    try {
+      if (!id) { spend(1); id = (await y.liveBroadcasts.list({ part: 'id', broadcastStatus: 'active' })).data.items?.[0]?.id; }
+      if (id) { spend(50); await y.liveBroadcasts.transition({ broadcastStatus: 'complete', id, part: 'status' }); }
+    } catch (e) { console.error('cycle complete', e.message); }
+    S.broadcastId = null; S.viewers = 0;
+    await new Promise(r => setTimeout(r, 5000));
+    restarting = false;
+    await startLive(); console.log('yeni yayın açıldı');
+  } catch (e) { console.error('cycleBroadcast', e.message); retryAt = Date.now() + 60e3; }
+  finally { restarting = false; }
+}
 setInterval(async () => {
   if (!S.live || starting || restarting || S.quotaOut || Q.used >= 9000 || !kv.get('tokens') || Date.now() - (S.liveSince || 0) < 120e3) { badCount = 0; return; }
   try {
@@ -421,7 +441,7 @@ setInterval(async () => {
   // API-siz açılmış yayın: kvota qayıdanda YouTube-dakı aktiv yayını tapıb botu qoşur
   // Planlı yenidən başlatma: hər 3 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
   const RH = restartHours();
-  if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await restartStream();
+  if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await cycleBroadcast();
   if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
   if (S.live && !S.broadcastId && !S.quotaOut && Date.now() >= attachAt) {
     attachAt = Date.now() + 90e3;
