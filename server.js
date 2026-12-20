@@ -144,6 +144,7 @@ const A = (f) => [auth, async (q, r) => { try { await f(q, r); push(); if (!r.he
 app.get('/api/state', auth, (q, r) => r.json(state()));
 app.get('/api/me', (q, r) => r.json({ admin: !!q.session.admin }));
 let starting = false;
+const stage = t => { S.startStage = t; push(); };
 function markQuotaOut() { Q.used = Math.max(Q.used, 10000); S.quota = Q.used; kv.set('quota', Q); S.quotaOut = true; }
 // YouTube "quota" xətası qaytararsa (sayğac az göstərsə belə), ehtiyat RTMP açarı ilə yayın açılır
 async function startLive() {
@@ -162,10 +163,11 @@ async function startLiveApi() {
   }
   starting = true; let b;
   try {
-    const y = yt(); spend(50);
+    const y = yt(); spend(50); stage('YouTube yayını yaradılır...');
+    const old = kv.get('live'); if (old?.id) { try { spend(50); await y.liveBroadcasts.delete({ id: old.id }); } catch {} }
     b = (await y.liveBroadcasts.insert({ part: 'snippet,status,contentDetails', requestBody: {
       snippet: { title: 'LiveMusic Pro 7/24 Canli Muzik', scheduledStartTime: new Date().toISOString() },
-      status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, enableAutoStop: false, enableMonitorStream: false } } })).data;
+      status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, enableAutoStop: false, enableMonitorStream: false, latencyPreference: 'normal' } } })).data;
     // axın (stream) bir dəfə yaradılır və təkrar istifadə olunur: hər başlatmada 50 vahid qənaət
     let sv = kv.get('stream');
     if (sv) { spend(1); const ex = (await y.liveStreams.list({ part: 'id', id: sv.id })).data.items?.[0]; if (!ex) sv = null; }
@@ -177,22 +179,29 @@ async function startLiveApi() {
     }
     spend(50); await y.liveBroadcasts.bind({ id: b.id, part: 'id,contentDetails', streamId: sv.id });
     const rtmp = sv.rtmp; kv.set('lastRtmp', rtmp);
-    await streamer.start(rtmp, overlayUrl());
-    // enableAutoStart ilə YouTube axını görən kimi özü canlıya keçirir; yalnız vəziyyəti yoxlayırıq (6 san-də 1 vahid)
-    let ok = false, lastErr = '';
-    for (let i = 0; i < 30 && !ok; i++) {
-      await new Promise(r => setTimeout(r, 6000)); spend(1);
+    stage('Görüntü YouTube-a göndərilir...'); await streamer.start(rtmp, overlayUrl());
+    // enableAutoStart ilə YouTube axını görən kimi özü canlıya keçirir. 4 san-də bir vəziyyət yoxlanır (1 vahid);
+    // YouTube ~8 san-də keçirməsə, özümüz "live" (alınmasa əvvəl "testing", sonra "live") cəhd edirik
+    let ok = false, lastErr = '', ready = 0;
+    for (let i = 0; i < 45 && !ok; i++) {
+      await new Promise(r => setTimeout(r, 4000)); spend(1);
       const bc = (await y.liveBroadcasts.list({ part: 'status', id: b.id })).data.items?.[0];
       S.streamStatus = bc?.status.lifeCycleStatus;
       if (S.streamStatus === 'live') { ok = true; break; }
-      if (i >= 8 && i % 4 === 0 && ['ready', 'testing'].includes(S.streamStatus)) { try { spend(50); await y.liveBroadcasts.transition({ broadcastStatus: 'live', id: b.id, part: 'status' }); } catch (e) { lastErr = e.message; } }
+      stage('Canlıya keçilir... (' + (S.streamStatus || '-') + ')');
+      if (['ready', 'testing'].includes(S.streamStatus)) ready++; else ready = 0;
+      if (ready >= 2 && (ready - 2) % 3 === 0) {
+        const tr = st => y.liveBroadcasts.transition({ broadcastStatus: st, id: b.id, part: 'status' });
+        try { spend(50); await tr('live'); }
+        catch (e) { lastErr = e.message; if (S.streamStatus === 'ready') { try { spend(50); await tr('testing'); } catch {} } }
+      }
     }
     if (!ok) throw new Error('YouTube yayını canlıya keçmədi: ' + (lastErr || 'axın YouTube-a çatmır (vəziyyət: ' + S.streamStatus + ')'));
     S.live = true; S.broadcastId = b.id; kv.set('live', { id: b.id, rtmp }); startBot(); afterStart();
   } catch (e) {
     streamer.stop(); try { if (b) await yt().liveBroadcasts.delete({ id: b.id }); } catch {}
     throw e;
-  } finally { starting = false; }
+  } finally { starting = false; S.startStage = null; push(); }
 }
 app.post('/api/live/start', ...A(async () => {
   kv.set('wantLive', true);
