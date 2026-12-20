@@ -133,7 +133,7 @@ server.on('upgrade', (req, sock, head) => {
   if (isOverlay) { if (req.headers['x-overlay-key'] === E.SESSION_SECRET || req.url.includes('k=' + encodeURIComponent(E.SESSION_SECRET))) return go(); return sock.destroy(); }
   sess(req, {}, () => req.session?.admin ? go() : sock.destroy());
 });
-const restartHours = () => (E.RESTART_HOURS === undefined ? 6 : +E.RESTART_HOURS);
+const restartHours = () => (E.RESTART_HOURS === undefined ? 3 : +E.RESTART_HOURS);
 const state = () => ({ ...S, queue: list(), elapsed: nowMs() / 1000,
   restartIn: restartHours() > 0 && S.live && S.liveSince ? Math.max(0, restartHours() * 3600 - (Date.now() - S.liveSince) / 1000) : null });
 const push = () => { const m = JSON.stringify(state()); wss.clients.forEach(c => c.readyState === 1 && c.send(m)); };
@@ -464,7 +464,7 @@ setInterval(async () => {
     if (S.live && S.broadcastId && S.botOn) startBot();
   }
   // API-siz açılmış yayın: kvota qayıdanda YouTube-dakı aktiv yayını tapıb botu qoşur
-  // Planlı yenidən başlatma: hər 6 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
+  // Planlı yenidən başlatma: hər 3 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
   const RH = restartHours();
   if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await cycleBroadcast();
   if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut || API_OFF)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
