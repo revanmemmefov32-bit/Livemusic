@@ -124,7 +124,9 @@ server.on('upgrade', (req, sock, head) => {
   if (isOverlay) { if (req.headers['x-overlay-key'] === E.SESSION_SECRET || req.url.includes('k=' + encodeURIComponent(E.SESSION_SECRET))) return go(); return sock.destroy(); }
   sess(req, {}, () => req.session?.admin ? go() : sock.destroy());
 });
-const state = () => ({ ...S, queue: list(), elapsed: nowMs() / 1000 });
+const restartHours = () => (E.RESTART_HOURS === undefined ? 2 : +E.RESTART_HOURS);
+const state = () => ({ ...S, queue: list(), elapsed: nowMs() / 1000,
+  restartIn: restartHours() > 0 && S.live && S.liveSince ? Math.max(0, restartHours() * 3600 - (Date.now() - S.liveSince) / 1000) : null });
 const push = () => { const m = JSON.stringify(state()); wss.clients.forEach(c => c.readyState === 1 && c.send(m)); };
 setInterval(push, 1000);
 
@@ -249,6 +251,16 @@ app.put('/api/lib/upload', auth, (q, r) => {
     r.json({ ok: true });
   }));
 });
+// Panelə "növbəti yenilənməyə qədər" sayğacı əlavə olunur
+const RST_BADGE = `<div id="rst" style="position:fixed;right:10px;top:10px;z-index:9999;background:rgba(17,17,28,.85);color:#fff;padding:6px 10px;border-radius:10px;font:600 13px system-ui;border:1px solid #333;display:none"></div>
+<script>(function(){var el=document.getElementById('rst'),t=null,at=0;
+function load(){fetch('/api/state').then(function(r){return r.ok?r.json():null}).then(function(s){if(s){t=s.restartIn;at=Date.now()}}).catch(function(){})}
+function tick(){if(t==null){el.style.display='none';return}var l=Math.max(0,Math.round(t-(Date.now()-at)/1000)),h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;
+el.textContent='Yenilənməyə: '+[h,m,x].map(function(v){return String(v).padStart(2,'0')}).join(':');el.style.display='block'}
+load();setInterval(load,15000);setInterval(tick,1000)})()</script>`;
+app.get(['/', '/index.html'], (q, r, next) => fs.readFile(path.resolve('public', 'index.html'), 'utf8', (e, h) => {
+  if (e) return next(); const i = h.lastIndexOf('</body>'); r.type('html').send(i < 0 ? h + RST_BADGE : h.slice(0, i) + RST_BADGE + h.slice(i));
+}));
 app.use(express.static('public', { index: 'index.html' }));
 
 // ---- Sohbet botu ----
@@ -276,7 +288,10 @@ function startViewers(y) {
 }
 async function startBot() {
   stopBot(); if (!S.botOn || !S.live) return; S.botStatus = 'baglaniyor';
-  try { const y = yt(); const b = (await y.liveBroadcasts.list({ part: 'snippet', id: S.broadcastId })).data.items[0];
+  try { const y = yt(); spend(1); const b = (await y.liveBroadcasts.list({ part: 'snippet', id: S.broadcastId })).data.items?.[0];
+    if (!b) { // bu ID ilə YouTube-da yayın yoxdur (bitib / silinib): ID təmizlənir, yeni aktiv yayın axtarılır
+      S.broadcastId = null; kv.set('live', { ...(kv.get('live') || {}), id: null }); attachAt = Date.now() + 30e3; S.botStatus = 'yayın tapılmadı, axtarılır'; return; }
+    if (!b.snippet?.liveChatId) { S.botStatus = 'hata: canlı çat bağlıdır'; botTimer = setTimeout(startBot, 60e3); return; }
     S.chatId = b.snippet.liveChatId; pageToken = undefined; lastChatAt = Date.now(); S.botStatus = 'bagli'; loop(y); startViewers(y); }
   catch (e) { S.botStatus = 'hata: ' + e.message; botTimer = setTimeout(startBot, 15000); }
 }
@@ -387,7 +402,7 @@ setInterval(async () => {
   }
   // API-siz açılmış yayın: kvota qayıdanda YouTube-dakı aktiv yayını tapıb botu qoşur
   // Planlı yenidən başlatma: hər 2 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
-  const RH = E.RESTART_HOURS === undefined ? 2 : +E.RESTART_HOURS;
+  const RH = restartHours();
   if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await restartStream();
   if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
   if (S.live && !S.broadcastId && !S.quotaOut && Date.now() >= attachAt) {
