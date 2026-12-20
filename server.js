@@ -492,7 +492,7 @@ setInterval(async () => {
         }
       }
       if (r) { S.ytLive = true; S.broadcastId = r.id; S.lastAttached = r.id; kv.set('live', { ...(kv.get('live') || {}), id: r.id }); if (S.botOn) startBot(); }
-    } catch (e) { console.error('attach', e.message); }
+    } catch (e) { console.error('attach', e.message); if (/bagli degil/i.test(e.message)) { S.botStatus = 'YouTube girişi lazımdır: /auth/login'; S.notice = { id: ++noticeId, text: 'YouTube girişi yoxdur: /auth/login səhifəsindən daxil olun, yoxsa yayın YouTube-da yoxlanmır' }; push(); } }
   }
   if (kv.get('wantLive') && !S.live && !starting && Date.now() >= retryAt) {
     try { await startLive(); } catch (e) { console.error('autostart', e.message); retryAt = Date.now() + 5 * 60e3; }
