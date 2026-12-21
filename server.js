@@ -70,26 +70,66 @@ function yt() { const t = kv.get('tokens'); if (!t) throw new Error('YouTube bag
   c.on('tokens', n => kv.set('tokens', { ...kv.get('tokens'), ...n })); return google.youtube({ version: 'v3', auth: c }); }
 S.ytConnected = !!kv.get('tokens');
 
-// ---- Lisansli muzik kaynagi (Jamendo) ----
+// ---- İcazəli mənbələr: 1) yerli music/ qovluğu  2) Jamendo (JAMENDO_CLIENT_ID varsa)  3) Openverse (açıq CC lisenziyalı musiqi: Jamendo, Wikimedia, FMA və s.) ----
 const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ə/g, 'e').replace(/ı/g, 'i').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-const mapTrack = t => ({ title: t.name, artist: t.artist_name, cover: t.album_image || t.image, url: t.audio, duration: t.duration, src_id: String(t.id) });
+const mapTrack = t => ({ title: t.name, artist: t.artist_name, cover: t.album_image || t.image, url: t.audio, duration: t.duration, src_id: 'J' + t.id });
 async function jam(p) {
   const u = `https://api.jamendo.com/v3.0/tracks/?client_id=${E.JAMENDO_CLIENT_ID}&format=json&audioformat=mp32&limit=10&${p}`;
-  return (await (await fetch(u)).json()).results || [];
+  return (await (await fetch(u, { signal: AbortSignal.timeout(8000) })).json()).results || [];
+}
+// Openverse: license_type=commercial (yayın monetizasiya oluna bilər, NC lisenziyalar çıxarılır), yalnız musiqi, ölü linklər süzülür.
+// Attribution (CC BY) tələbi üçün lisenziya müəllifin adının yanında overlay-də göstərilir.
+async function openverse(q) {
+const u = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&category=music&page_size=10`;
+  const r = (await (await fetch(u, { headers: { 'User-Agent': 'LiveMusicPro/1.0' }, signal: AbortSignal.timeout(8000) })).json()).results || [];
+  return r.filter(t => t.url && t.duration).map(t => {
+    const d = +t.duration, lic = ('CC ' + String(t.license || '').toUpperCase() + ' ' + (t.license_version || '')).trim();
+    return { title: t.title || 'Naməlum', artist: (t.creator || 'Naməlum') + ' · ' + lic, cover: t.thumbnail || '/cover.svg', url: t.url, duration: Math.round(d > 10000 ? d / 1000 : d), src_id: 'O' + t.id, _h: norm((t.title || '') + ' ' + (t.creator || '')) };
+  });
 }
 async function searchTrack(q) {
   const m = q.match(/jamendo\.com\/track\/(\d+)/);
-  if (m) { const r = await jam('id=' + m[1]); return r[0]?.audio ? mapTrack(r[0]) : null; }
+  if (m && E.JAMENDO_CLIENT_ID) { const r = await jam('id=' + m[1]); return r[0]?.audio ? mapTrack(r[0]) : null; }
   if (/^https?:\/\//i.test(q)) return 'LINK';
   const toks = norm(q).split(' ').filter(Boolean); if (!toks.length) return null;
   const loc = db.prepare('SELECT * FROM library').all().filter(x => toks.every(w => x.search.includes(w))).sort((a, b) => a.search.length - b.search.length)[0];
   if (loc) return { title: loc.title, artist: loc.artist, cover: '/cover.svg', url: path.join(MUSIC_DIR, loc.file), duration: loc.duration, src_id: 'L' + loc.id };
-  for (const p of ['namesearch', 'search']) {
-    const r = await jam(`${p}=${encodeURIComponent(q)}&order=popularity_total`);
-    const best = r.filter(t => t.audio).map(t => { const h = norm(t.name + ' ' + t.artist_name); return { t, k: toks.filter(w => h.includes(w)).length / toks.length }; }).sort((x, y) => y.k - x.k)[0];
-    if (best && best.k >= 0.99) return mapTrack(best.t);
-  }
+  if (E.JAMENDO_CLIENT_ID) try {
+    for (const p of ['namesearch', 'search']) {
+      const r = await jam(`${p}=${encodeURIComponent(q)}&order=popularity_total`);
+      const best = r.filter(t => t.audio).map(t => { const h = norm(t.name + ' ' + t.artist_name); return { t, k: toks.filter(w => h.includes(w)).length / toks.length }; }).sort((x, y) => y.k - x.k)[0];
+      if (best && best.k >= 0.99) return mapTrack(best.t);
+    }
+  } catch (e) { console.error('jamendo', e.message); }
+  try {
+    const best = (await openverse(q)).map(t => ({ t, k: toks.filter(w => t._h.includes(w)).length / toks.length })).sort((x, y) => y.k - x.k)[0];
+    if (best && best.k >= 0.99) { delete best.t._h; return best.t; }
+  } catch (e) { console.error('openverse', e.message); }
   return null;
+}
+
+// ---- YouTube axtarışı (yalnız düzgün ad + link tapmaq üçün; audio YouTube-dan YÜKLƏNMİR, yayın icazəli mənbələrdən gəlir) ----
+// YOUTUBE_API_KEY: Google Cloud-da YouTube Data API v3 açarı. YT_SEARCH_MAX: gündə ən çox neçə axtarış (hər biri 100 kvota vahidi, default 20)
+const YT_KEY = E.YOUTUBE_API_KEY, YT_URL = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^\s]*&)?v=|shorts\/|live\/))([\w-]{11})/i;
+const YT_CC = E.YT_CC_ONLY === '1'; // YT_CC_ONLY=1: YouTube-da yalnız Creative Commons videolar nəzərə alınır (default söndürülüb, YouTube yalnız ad/link tapmaq üçündür)
+const ytCache = new Map(); let ytDay = '', ytN = 0;
+const ytClean = s => String(s || '').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
+  .replace(/[\(\[\{][^\)\]\}]*[\)\]\}]/g, ' ').replace(/\b(ft|feat)\.?\s.*$/i, ' ')
+  .replace(/\b(official|music video|video|audio|lyrics?|lyric|clip|hd|4k|remastered)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+const ytLink = id => 'https://youtu.be/' + id;
+async function ytFind(q, id) {
+  const ck = id || norm(q), hit = ytCache.get(ck); if (hit && Date.now() - hit.at < 36e5) return hit.v;
+  const d = ptDay(); if (ytDay !== d) { ytDay = d; ytN = 0; }
+  if (ytN >= (+E.YT_SEARCH_MAX || 20)) throw new Error('YouTube axtarış limiti bu gün üçün bitib');
+  const base = 'https://www.googleapis.com/youtube/v3/';
+  const u = id ? `${base}videos?part=snippet,status&id=${id}&key=${YT_KEY}`
+    : `${base}search?part=snippet&type=video&maxResults=3${YT_CC ? '&videoLicense=creativeCommon' : ''}&q=${encodeURIComponent(q)}&key=${YT_KEY}`;
+  ytN++; spend(id ? 1 : 100);
+  const j = await (await fetch(u)).json(); if (j.error) throw new Error(j.error.message);
+  const items = j.items || [], okItems = id && YT_CC ? items.filter(i => i.status?.license === 'creativeCommon') : items;
+  if (id && items.length && !okItems.length) { const v = { cands: [], notCC: true }; ytCache.set(ck, { at: Date.now(), v }); return v; }
+  const cands = okItems.map(i => ({ id: id || i.id?.videoId, title: i.snippet?.title || '', channel: i.snippet?.channelTitle || '' })).filter(c => c.id);
+  const v = cands.length ? { cands } : null; ytCache.set(ck, { at: Date.now(), v }); return v;
 }
 
 // ---- Kuyruk ----
@@ -363,12 +403,21 @@ async function handleMsg(y, txt, who, boss) {
       if (!q) { say(y, `@${who} istifadə: ${S.command} mahnı adı`); return; }
       if (list().filter(x => x.requester === who).length >= SR_LIMIT) { say(y, `@${who} sırada artıq ${SR_LIMIT} mahnın var.`); return; }
       const key = norm(q); if (recent.has(key) && Date.now() - recent.get(key) < 10 * 60e3) { say(y, `@${who} bu mahnı artıq istənib.`); return; }
-      const t = await searchTrack(q);
-      if (t === 'LINK') { say(y, `@${who} yalnız mahnı adı və ya jamendo.com/track linki qəbul olunur.`); return; }
-      if (!t) { say(y, `@${who} "${q}" lisenziyalı kitabxanada tapılmadı.`); return; }
+      const yid = (q.match(YT_URL) || [])[1]; // YouTube linki yazılıbsa, başlığı oradan götürülür
+      let t = yid ? null : await searchTrack(q), yv = null; // 1) pulsuz: yerli kitabxana + Jamendo + Openverse
+      if (t === 'LINK') { say(y, `@${who} yalnız mahnı adı və ya YouTube linki qəbul olunur.`); return; }
+      if (!t && YT_KEY) { // 2) tapılmadısa YouTube-da axtarılır, tapılan başlıq icazəli kitabxanada yenidən yoxlanır
+        try { yv = await ytFind(q, yid); } catch (e) { console.error('ytFind', e.message); if (/quota/i.test(e.message)) { markQuotaOut(); onQuotaOut(); } }
+        if (yv?.notCC) { say(y, `@${who} bu YouTube videosu icazəli (Creative Commons) deyil, qəbul olunmur.`); return; }
+        if (yv) {
+          for (const c of yv.cands) { const r = await searchTrack(ytClean(c.title)); if (r && r !== 'LINK') { t = r; yv = c; break; } }
+          if (!t) { const c = yv.cands[0]; say(y, `@${who} YouTube-da tapıldı: ${ytClean(c.title) || c.title} ${ytLink(c.id)} - amma heç bir icazəli mənbədə audiosu tapılmadı, sıraya əlavə olunmadı.`); return; }
+        }
+      }
+      if (!t) { say(y, `@${who} "${q}" tapılmadı.`); return; }
       if (list().some(x => x.src_id === t.src_id) || S.now?.src_id === t.src_id) { say(y, `@${who} bu mahnı artıq sıradadır.`); return; }
       recent.set(key, Date.now()); enqueue(t, who); if (!S.now || S.now.auto) playNext(); push();
-      say(y, `@${who} sıraya əlavə olundu: ${t.title} - ${t.artist}`);
+      say(y, `@${who} sıraya əlavə olundu: ${t.title} - ${t.artist}${yv ? ' (YouTube: ' + ytLink(yv.id) + ')' : ''}`);
     } else if (c === 'wrongsong' || c === 'wsongrong') {
       const mine = list().filter(x => x.requester === who).pop();
       if (mine) { db.prepare('DELETE FROM queue WHERE id=?').run(mine.id); push(); say(y, `@${who} silindi: ${mine.title}`); }
