@@ -70,17 +70,12 @@ function yt() { const t = kv.get('tokens'); if (!t) throw new Error('YouTube bag
   c.on('tokens', n => kv.set('tokens', { ...kv.get('tokens'), ...n })); return google.youtube({ version: 'v3', auth: c }); }
 S.ytConnected = !!kv.get('tokens');
 
-// ---- İcazəli mənbələr: 1) yerli music/ qovluğu  2) Jamendo (JAMENDO_CLIENT_ID varsa)  3) Openverse (açıq CC lisenziyalı musiqi: Jamendo, Wikimedia, FMA və s.) ----
+// ---- İcazəli mənbələr: 1) yerli music/ qovluğu  2) Openverse (açıq CC lisenziyalı musiqi) ----
 const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ə/g, 'e').replace(/ı/g, 'i').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-const mapTrack = t => ({ title: t.name, artist: t.artist_name, cover: t.album_image || t.image, url: t.audio, duration: t.duration, src_id: 'J' + t.id });
-async function jam(p) {
-  const u = `https://api.jamendo.com/v3.0/tracks/?client_id=${E.JAMENDO_CLIENT_ID}&format=json&audioformat=mp32&limit=10&${p}`;
-  return (await (await fetch(u, { signal: AbortSignal.timeout(8000) })).json()).results || [];
-}
 // Openverse: license_type=commercial (yayın monetizasiya oluna bilər, NC lisenziyalar çıxarılır), yalnız musiqi, ölü linklər süzülür.
 // Attribution (CC BY) tələbi üçün lisenziya müəllifin adının yanında overlay-də göstərilir.
 async function openverse(q) {
-const u = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&category=music&page_size=10`;
+  const u = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&category=music&page_size=10`;
   const r = (await (await fetch(u, { headers: { 'User-Agent': 'LiveMusicPro/1.0' }, signal: AbortSignal.timeout(8000) })).json()).results || [];
   return r.filter(t => t.url && t.duration).map(t => {
     const d = +t.duration, lic = ('CC ' + String(t.license || '').toUpperCase() + ' ' + (t.license_version || '')).trim();
@@ -88,19 +83,10 @@ const u = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&catego
   });
 }
 async function searchTrack(q) {
-  const m = q.match(/jamendo\.com\/track\/(\d+)/);
-  if (m && E.JAMENDO_CLIENT_ID) { const r = await jam('id=' + m[1]); return r[0]?.audio ? mapTrack(r[0]) : null; }
   if (/^https?:\/\//i.test(q)) return 'LINK';
   const toks = norm(q).split(' ').filter(Boolean); if (!toks.length) return null;
   const loc = db.prepare('SELECT * FROM library').all().filter(x => toks.every(w => x.search.includes(w))).sort((a, b) => a.search.length - b.search.length)[0];
   if (loc) return { title: loc.title, artist: loc.artist, cover: '/cover.svg', url: path.join(MUSIC_DIR, loc.file), duration: loc.duration, src_id: 'L' + loc.id };
-  if (E.JAMENDO_CLIENT_ID) try {
-    for (const p of ['namesearch', 'search']) {
-      const r = await jam(`${p}=${encodeURIComponent(q)}&order=popularity_total`);
-      const best = r.filter(t => t.audio).map(t => { const h = norm(t.name + ' ' + t.artist_name); return { t, k: toks.filter(w => h.includes(w)).length / toks.length }; }).sort((x, y) => y.k - x.k)[0];
-      if (best && best.k >= 0.99) return mapTrack(best.t);
-    }
-  } catch (e) { console.error('jamendo', e.message); }
   try {
     const best = (await openverse(q)).map(t => ({ t, k: toks.filter(w => t._h.includes(w)).length / toks.length })).sort((x, y) => y.k - x.k)[0];
     if (best && best.k >= 0.99) { delete best.t._h; return best.t; }
@@ -404,7 +390,7 @@ async function handleMsg(y, txt, who, boss) {
       if (list().filter(x => x.requester === who).length >= SR_LIMIT) { say(y, `@${who} sırada artıq ${SR_LIMIT} mahnın var.`); return; }
       const key = norm(q); if (recent.has(key) && Date.now() - recent.get(key) < 10 * 60e3) { say(y, `@${who} bu mahnı artıq istənib.`); return; }
       const yid = (q.match(YT_URL) || [])[1]; // YouTube linki yazılıbsa, başlığı oradan götürülür
-      let t = yid ? null : await searchTrack(q), yv = null; // 1) pulsuz: yerli kitabxana + Jamendo + Openverse
+      let t = yid ? null : await searchTrack(q), yv = null; // 1) pulsuz: yerli kitabxana + Openverse
       if (t === 'LINK') { say(y, `@${who} yalnız mahnı adı və ya YouTube linki qəbul olunur.`); return; }
       if (!t && YT_KEY) { // 2) tapılmadısa YouTube-da axtarılır, tapılan başlıq icazəli kitabxanada yenidən yoxlanır
         try { yv = await ytFind(q, yid); } catch (e) { console.error('ytFind', e.message); if (/quota/i.test(e.message)) { markQuotaOut(); onQuotaOut(); } }
