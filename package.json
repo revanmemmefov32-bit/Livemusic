@@ -9,6 +9,7 @@
     "express-session": "^1.18.0",
     "googleapis": "^144.0.0",
     "puppeteer": "^23.0.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "youtube-chat": "^2.2.0"
   }
 }
