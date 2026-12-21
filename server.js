@@ -34,7 +34,11 @@ const SR_LIMIT = Math.max(1, +E.SR_LIMIT || 1); // hər izləyici eyni anda sır
 const RTMP_KEYS = String(E.YT_RTMP_KEYS || '').split(/[\s,;]+/).filter(Boolean).map(k => /^rtmps?:\/\//i.test(k) ? k : 'rtmp://a.rtmp.youtube.com/live2/' + k);
 // RTMP_ONLY: yayını açmaq/bitirmək yalnız RTMP açarları ilə olur (API xərci yoxdur), chat botu (!sr) isə API ilə işləməyə davam edir
 // API_OFF (YT_API_OFF=1): YouTube API ümumiyyətlə istifadə olunmur (bot da işləmir)
-const RTMP_ONLY = RTMP_KEYS.length > 0 || E.YT_RTMP_ONLY === '1';
+// Varsayılan: kvota varsa yayın API ilə açılır (özü canlıya keçir), açarlar yalnız kvota bitəndə ehtiyatdır. RTMP_FIRST=1 olarsa həmişə açarlarla açılır
+const RTMP_ONLY = E.RTMP_FIRST === '1' || E.YT_RTMP_ONLY === '1';
+// SR_ENABLED=1 olmasa chat botu (!sr) işləmir, mahnılar kitabxanadan sıra ilə avtomatik çalır
+const SR_ENABLED = E.SR_ENABLED === '1';
+const rtmpMode = () => API_OFF || RTMP_ONLY || Q.used >= START_API_MAX;
 const API_OFF = E.YT_API_OFF === '1';
 const keyIdx = () => (kv.get('keyIdx') || 0) % Math.max(1, RTMP_KEYS.length);
 const SR_CLOSE = 9000, START_API_MAX = 9850; // 1000 vahid qalanda !sr bağlanır və avtomatik musiqiyə keçilir
@@ -98,7 +102,7 @@ const recentAuto = [];
 function autoPick() {
   const all = db.prepare('SELECT * FROM library ORDER BY id').all(); if (!all.length) return null;
   let x;
-  if (S.quotaOut || API_OFF) { // kvota bitib / API söndürülüb: kitabxanadakı mahnılar sıra ilə bir-bir oxunur
+  if (S.quotaOut || API_OFF || !SR_ENABLED) { // kvota bitib / API söndürülüb / !sr yoxdur: kitabxanadakı mahnılar sıra ilə bir-bir oxunur
     const last = kv.get('seqId') ?? 0; x = all.find(r => r.id > last) || all[0]; kv.set('seqId', x.id);
   } else {
     const pool = all.filter(y => !recentAuto.includes(y.id)); x = (pool.length ? pool : all)[Math.floor(Math.random() * (pool.length || all.length))];
@@ -117,7 +121,7 @@ function onQuotaOut() { S.notice = { id: ++noticeId, text: 'Kvota azdır: !sr ba
 function playNext() {
   let n = db.prepare('SELECT * FROM queue ORDER BY pos LIMIT 1').get();
   if (n) db.prepare('DELETE FROM queue WHERE id=?').run(n.id);
-  else if (S.autoplay || S.quotaOut || API_OFF) { const a = autoPick(); if (a) n = { ...a, requester: 'Avtomatik', auto: true }; }
+  else if (S.autoplay || S.quotaOut || API_OFF || !SR_ENABLED) { const a = autoPick(); if (a) n = { ...a, requester: 'Avtomatik', auto: true }; }
   if (!n) { S.now = null; streamer.stopTrack(); return push(); }
   S.now = n; S.paused = false; S.startedAt = Date.now(); S.pausedMs = 0;
   streamer.setVolume(S.volume); streamer.playTrack(n.url); push();
@@ -154,7 +158,7 @@ async function startLive() {
 }
 async function startLiveApi() {
   if (S.live) throw new Error('Yayin zaten acik'); if (starting) throw new Error('Yayın artıq başlayır, gözləyin');
-  if (API_OFF || RTMP_ONLY || Q.used >= START_API_MAX) { // açar siyahısı varsa və ya kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
+  if (rtmpMode()) { // açar siyahısı varsa və ya kvota yoxdursa API-siz, ehtiyat RTMP ilə; kvota varsa tam avtomatik API yayını (özü canlıya keçir)
     const fb = RTMP_KEYS.length ? RTMP_KEYS[keyIdx()] : (E.YT_RTMP || kv.get('lastRtmp'));
     if (!fb) throw new Error('RTMP açarı yoxdur. Railway-də YT_RTMP_KEYS (və ya YT_RTMP=rtmp://a.rtmp.youtube.com/live2/AÇAR) əlavə edin.');
     starting = true;
@@ -212,7 +216,7 @@ app.post('/api/qmode', ...A(async q => { const m = q.body.mode; if (!MODES[m]) t
 app.post('/api/autoplay', ...A(async q => { S.autoplay = !!q.body.on; kv.set('autoplay', S.autoplay); if (S.live && !S.now && S.autoplay) playNext(); if (!S.autoplay && !S.quotaOut && S.now?.auto) playNext(); }));
 app.post('/api/live/stop', ...A(async () => {
   kv.set('live', null); kv.set('wantLive', false); streamer.stop(); S.live = false; S.now = null; stopBot();
-  if (RTMP_KEYS.length > 1) kv.set('keyIdx', (keyIdx() + 1) % RTMP_KEYS.length); // yayın bağlananda növbəti açara keç: növbəti başlatma yeni açarla olur
+  if (RTMP_KEYS.length > 1 && rtmpMode()) kv.set('keyIdx', (keyIdx() + 1) % RTMP_KEYS.length); // yayın bağlananda növbəti açara keç: növbəti başlatma yeni açarla olur
   if (S.broadcastId && !API_OFF && !RTMP_ONLY) { try { spend(50); await yt().liveBroadcasts.transition({ broadcastStatus: 'complete', id: S.broadcastId, part: 'status' }); } catch {} }
   S.broadcastId = null; S.viewers = 0;
 }));
@@ -324,7 +328,7 @@ function startViewers(y) {
   }, (MODES[S.qmode] || MODES.normal).view);
 }
 async function startBot() {
-  stopBot(); if (API_OFF) { S.botStatus = 'API söndürülüb'; return; } if (!S.botOn || !S.live) return; S.botStatus = 'baglaniyor';
+  stopBot(); if (!SR_ENABLED) { S.botStatus = '!sr söndürülüb (avtomatik musiqi)'; return; } if (API_OFF) { S.botStatus = 'API söndürülüb'; return; } if (!S.botOn || !S.live) return; S.botStatus = 'baglaniyor';
   try { const y = yt(); spend(1); const b = (await y.liveBroadcasts.list({ part: 'snippet', id: S.broadcastId })).data.items?.[0];
     if (!b) { // bu ID ilə YouTube-da yayın yoxdur (bitib / silinib): ID təmizlənir, yeni aktiv yayın axtarılır
       S.broadcastId = null; kv.set('live', { ...(kv.get('live') || {}), id: null }); attachAt = Date.now() + 30e3; S.botStatus = 'yayın tapılmadı, axtarılır'; return; }
@@ -424,7 +428,7 @@ async function restartStream() {
 // Planlı dövr: cari yayın YouTube-da bitirilir və tam yeni yayın (yeni canlı) açılır
 async function cycleBroadcast() {
   if (starting || restarting) return;
-  const useKeys = RTMP_KEYS.length > 0;
+  const useKeys = rtmpMode() && RTMP_KEYS.length > 0;
   if (!useKeys && (API_OFF || RTMP_ONLY || Q.used > START_API_MAX - 200 || !kv.get('tokens'))) return restartStream(); // kvota azdırsa yalnız axın yenilənir
   restarting = true;
   try {
@@ -469,7 +473,7 @@ setInterval(async () => {
   // Planlı yenidən başlatma: hər 1 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
   const RH = restartHours();
   if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await cycleBroadcast();
-  if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut || API_OFF)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
+  if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut || API_OFF || !SR_ENABLED)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
   if (!API_OFF && S.live && !S.broadcastId && !S.quotaOut && Date.now() >= attachAt) {
     attachAt = Date.now() + 90e3;
     try {
