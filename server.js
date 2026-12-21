@@ -133,7 +133,7 @@ server.on('upgrade', (req, sock, head) => {
   if (isOverlay) { if (req.headers['x-overlay-key'] === E.SESSION_SECRET || req.url.includes('k=' + encodeURIComponent(E.SESSION_SECRET))) return go(); return sock.destroy(); }
   sess(req, {}, () => req.session?.admin ? go() : sock.destroy());
 });
-const restartHours = () => (E.RESTART_HOURS === undefined ? 2 : +E.RESTART_HOURS);
+const restartHours = () => (E.RESTART_HOURS === undefined ? 1 : +E.RESTART_HOURS);
 // Paneldə "canlı" yalnız YouTube-da yayın həqiqətən açılandan sonra göstərilir (axın göndərilir, amma YouTube hələ canlı deyilsə: ytWaiting)
 const state = () => ({ ...S, live: S.live && S.ytLive !== false, ytWaiting: S.live && S.ytLive === false, queue: list(), elapsed: nowMs() / 1000,
   restartIn: restartHours() > 0 && S.live && S.liveSince ? Math.max(0, restartHours() * 3600 - (Date.now() - S.liveSince) / 1000) : null });
@@ -466,7 +466,7 @@ setInterval(async () => {
     if (S.live && S.broadcastId && S.botOn) startBot();
   }
   // API-siz açılmış yayın: kvota qayıdanda YouTube-dakı aktiv yayını tapıb botu qoşur
-  // Planlı yenidən başlatma: hər 2 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
+  // Planlı yenidən başlatma: hər 1 saatda bir axın söndürülüb yenidən yandırılır (RESTART_HOURS ilə dəyişir, 0 = söndür)
   const RH = restartHours();
   if (RH > 0 && S.live && !starting && !restarting && S.liveSince && Date.now() - S.liveSince >= RH * 3600e3) await cycleBroadcast();
   if (S.live && !S.now && !starting && (S.autoplay || S.quotaOut || API_OFF)) playNext(); // yayın açıqdır amma mahnı yoxdursa, yenidən cəhd
