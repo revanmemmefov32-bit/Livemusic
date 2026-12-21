@@ -444,7 +444,7 @@ async function cycleBroadcast() {
   finally { restarting = false; }
 }
 setInterval(async () => {
-  if (API_OFF || RTMP_ONLY || !S.live || starting || restarting || S.quotaOut || Q.used >= 9000 || !kv.get('tokens') || Date.now() - (S.liveSince || 0) < 120e3) { badCount = 0; return; }
+  if (API_OFF || (RTMP_ONLY && E.HEALTH_CHECK !== '1') || !S.live || starting || restarting || S.quotaOut || Q.used >= 9000 || !kv.get('tokens') || Date.now() - (S.liveSince || 0) < 120e3) { badCount = 0; return; }
   try {
     spend(1);
     const st = ((await yt().liveStreams.list({ part: 'status', mine: true, maxResults: 50 })).data.items || []).map(i => i.status.streamStatus);
